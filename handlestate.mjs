@@ -86,35 +86,31 @@ class HandleState {
     /**
      * Connect a render to state management
      * @param {Function} render 
-     * @param {{
-     *      firstRender: boolean, 
-     *      signal: AbortController.signal
-     * }} options 
+     * @param {Object} options 
+     * @param {boolean} [options.firstRender=true]
+     * @param {AbortController} options.signal
      * @returns {Function} to disconnect the render
      */
-    connect(
-        render,
-        { 
-            firstRender=true,
-            signal
-        } = { 
-            firstRender: true
-        }
-    ) {
+    connect(render, options) {
         if (!(render instanceof Function)) {
             throw new TypeError("render must be a Function");
         }
 
+        options = {
+            firstRender: true,
+            ...options
+        };
+
         this.#connected.add(render);
 
         // To delete the render with AbortController
-        signal?.addEventListener('abort', () => {
+        options.signal?.addEventListener('abort', () => {
             this.#connected.delete(render);
         }, {
             once: true
         });
 
-        if (firstRender) {
+        if (options.firstRender) {
             render();
         }
 
@@ -312,7 +308,10 @@ function computed(fn) {
  * @returns {void}
  */
 function batch(fn) {
-    if (fn.constructor.name === 'AsyncFunction') {
+    if (
+        !(fn instanceof Function) ||
+        fn.constructor.name === 'AsyncFunction'
+    ) {
         throw new TypeError("fn must be a synchronous function");
     }
 
