@@ -323,10 +323,11 @@ function batch(fn) {
         fn();
     } finally {
         __activeBatch = false;
-        for (const render of [...__dirtyBatch]) {
+        const dirty = [...__dirtyBatch];
+        __dirtyBatch.clear();
+        for (const render of dirty) {
             render();
         }
-        __dirtyBatch = new Set();
     }
 }
 
