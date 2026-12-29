@@ -1,0 +1,20 @@
+{
+  "name": "handlestate",
+  "version": "3.0.0",
+  "description": "Lightweight dynamic rendering library with state changes",
+  "homepage": "https://github.com/Lou-du-Poitou/handlestatejs#readme",
+  "bugs": {
+    "url": "https://github.com/Lou-du-Poitou/handlestatejs/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lou-du-Poitou/handlestatejs.git"
+  },
+  "license": "MIT",
+  "author": "V / Lou du Poitou",
+  "type": "module",
+  "main": "handlestate.mjs",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  }
+}

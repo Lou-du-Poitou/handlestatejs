@@ -5,18 +5,71 @@
  * @license MIT
  * @copyright V / Lou du Poitou 2026
  * @link https://github.com/Lou-du-Poitou/handlestatejs GitHub
- * @version 2
+ * @version 3.0.0
  * 
  * http://loudupoitou.dns-dynamic.net
  * Made by V / Lou du Poitou
  */
 
-export const { state, computed, batch } = (function () {
+export const { state, computed, batch, render } = (function () {
 
-let __activeComputed = null;
+const MAX_FLUSH_RENDERS = 350; // Safety limit
+
+let __activeScope = null;
 
 let __activeBatch = false;
-let __dirtyBatch = new Set();
+let __activeFlush = false;
+
+let __pendingRenders = new Set();
+let __recomputes = new WeakSet();
+
+let __renderDepth = 0;
+
+/**
+ * @internal Allows for the execution of pending renders
+ * @returns {void}
+ */
+function flush() {
+    // Don't flush if a batch or a flush is active
+    // or if the renderDepth > 0
+    if (
+        __activeFlush ||
+        __activeBatch ||
+        __renderDepth > 0
+    ) return;
+    __activeFlush = true;
+
+    try {
+        let error = null;
+        let executed = 0;
+        
+        while (__pendingRenders.size) {
+            const queue = [...__pendingRenders];
+            __pendingRenders.clear();
+        
+            for (const render of queue) {
+                if (++executed > MAX_FLUSH_RENDERS) {
+                    __pendingRenders.clear();
+                    throw new Error("Infinite render loop detected");
+                }
+
+                try {
+                    render();
+                } catch (err) {
+                    error = err;
+                }
+            }
+        }
+    
+        // Throw the last error at the end of
+        // the flush
+        if (error) {
+            throw error;
+        }
+    } finally {
+        __activeFlush = false;
+    }
+}
 
 /**
  * The HandleState class allows for the management 
@@ -40,9 +93,11 @@ class HandleState {
      * @returns {any}
      */
     get() {
-        // To track the state if a computed 
-        // state is active
-        ComputedState.track(this);
+        // To track the state if a scope 
+        // is active
+        __activeScope
+            ?.constructor
+            ?.track(this);
         return this.#value;
     }
 
@@ -61,25 +116,29 @@ class HandleState {
 
         this.#value = newValue;
 
-        if (this.#rendering) {
+        if (this.#rendering)
             throw new Error("a setter should not be used in a render");
-        }
 
         this.#rendering = true;
         try {
-            if (__activeBatch) {
-                // Add the renders to the batch queue
+            __renderDepth++;
+            try {
                 for (const render of [...this.#connected]) {
-                    __dirtyBatch.add(render);
+                    if (__recomputes.has(render)) {
+                        render();
+                    } else {
+                        __pendingRenders.add(render);
+                    }
                 }
-            } else {
-                // Execute renders directly
-                for (const render of [...this.#connected]) {
-                    render();
-                }
+            } finally {
+                __renderDepth--;
             }
         } finally {
-            this.#rendering = false;
+            try {
+                flush();
+            } finally {
+                this.#rendering = false;
+            }
         }
     }
 
@@ -88,7 +147,7 @@ class HandleState {
      * @param {Function} render 
      * @param {Object} options 
      * @param {boolean} [options.firstRender=true]
-     * @param {AbortController} options.signal
+     * @param {AbortSignal} options.signal
      * @returns {Function} to disconnect the render
      */
     connect(render, options) {
@@ -101,9 +160,14 @@ class HandleState {
             ...options
         };
 
+        // Do not connect the render if the
+        // signal is aborted
+        if (options.signal?.aborted)
+            return () => {};
+
         this.#connected.add(render);
 
-        // To delete the render with AbortController
+        // To delete the render with AbortSignal
         options.signal?.addEventListener('abort', () => {
             this.#connected.delete(render);
         }, {
@@ -111,7 +175,12 @@ class HandleState {
         });
 
         if (options.firstRender) {
-            render();
+            try {
+                render();
+            } catch (err) {
+                this.#connected.delete(render);
+                throw err;
+            }
         }
 
         // Returns a function to disconnect the render
@@ -144,7 +213,7 @@ class HandleState {
 class ComputedState extends HandleState {
     #computation;
     #sources = new Set();
-    #disconnect = []; // To disconect all sources renders
+    #disconnect = []; // To disconnect all source renders
 
     /**
      * Create a derived state based on the values ​​
@@ -169,10 +238,10 @@ class ComputedState extends HandleState {
      */
     static track(source) {
         if (
-            __activeComputed &&
-            source !== __activeComputed // Avoid infinite loop
+            __activeScope &&
+            source !== __activeScope // Avoid infinite loop
         ) {
-            __activeComputed.#sources.add(source);
+            __activeScope.#sources.add(source);
         }
     }
 
@@ -189,18 +258,20 @@ class ComputedState extends HandleState {
         this.#disconnect = [];
         this.#sources.clear();
 
-        __activeComputed = this;
+        const previousScope = __activeScope; // Keep the parent scope
+        __activeScope = this;
         try {
-            // Pass the function to parrent to save 
-            // the result as value 
-            super.set(this.#computation);
+            // Set the computed value via the
+            // parent setter
+            super.set(this.#computation());
         } finally {
-            __activeComputed = null;
+            __activeScope = previousScope;
         }
 
         // Add recompute to the connected renders 
         // of source states
         const recompute = () => this.#recompute();
+        __recomputes.add(recompute);
         for (const source of [...this.#sources]) {
             this.#disconnect.push(
                 source.connect(recompute, {
@@ -229,6 +300,86 @@ class ComputedState extends HandleState {
         this.#disconnect = [];
         this.#sources.clear();
         super.destroy();
+    }
+}
+
+/**
+ * The Render class for managing rendering based on
+ * the used states
+ */
+class Render {
+    #render;
+    #sources = new Set();
+    #disconnect = []; // To disconnect all source renders
+
+    /**
+     * Create a render scope
+     * @param {Function} render 
+     */
+    constructor(render) {
+        if (!(render instanceof Function)) {
+            throw new TypeError("render must be a Function");
+        }
+
+        this.#render = render;
+        this.#rerender();
+    }
+
+    /**
+     * @internal Allows tracking of state changes for 
+     * a HandleState
+     * @param {HandleState} source 
+     * @returns {void}
+     */
+    static track(source) {
+        if (__activeScope) {
+            __activeScope.#sources.add(source);
+        }
+    }
+
+    /**
+     * Rerender the render function
+     * @returns {void}
+     */
+    #rerender() {
+        // Disconnects previous renders 
+        // and resets the sources
+        this.#disconnect.forEach(disc => {
+            disc();
+        });
+        this.#disconnect = [];
+        this.#sources.clear();
+
+        const previousScope = __activeScope; // Keep the parent scope
+        __activeScope = this;
+        try {
+            this.#render();
+        } finally {
+            __activeScope = previousScope;
+        }
+
+        // Add rerender to the connected renders 
+        // of source states
+        const rerender = () => this.#rerender();
+        for (const source of [...this.#sources]) {
+            this.#disconnect.push(
+                source.connect(rerender, {
+                    firstRender: false
+                })
+            );
+        }
+    }
+
+    /**
+     * Resets sources and trackers
+     * @returns {void}
+     */
+    destroy() {
+        this.#disconnect.forEach(disc => {
+            disc();
+        });
+        this.#disconnect = [];
+        this.#sources.clear();
     }
 }
 
@@ -269,7 +420,7 @@ function state(value) {
  * // >> 2
  * ```
  * @param {Function} fn 
- * @returns 
+ * @returns {ComputedState}
  */
 function computed(fn) {
     return new ComputedState(fn);
@@ -282,17 +433,9 @@ function computed(fn) {
  * const a = state(0);
  * const b = state(0);
  * 
- * const render = () => {
+ * render(() => {
  *      // Runs after every update
  *      console.log(a.get(), b.get());
- * };
- * 
- * render(); // First render
- * a.connect(render, {
- *      firstRender: false
- * });
- * b.connect(render, {
- *      firstRender: false
  * });
  * 
  * batch(() => {
@@ -323,14 +466,32 @@ function batch(fn) {
         fn();
     } finally {
         __activeBatch = false;
-        const dirty = [...__dirtyBatch];
-        __dirtyBatch.clear();
-        for (const render of dirty) {
-            render();
-        }
+        flush();
     }
 }
 
-return { state, computed, batch };
+/**
+ * Create a render manager
+ * ```js
+ * const count = state(0);
+ * 
+ * render(() => {
+ *      // Runs after every update
+ *      console.log(count.get());
+ * });
+ * 
+ * count.set(v => ++v);
+ * // Output:
+ * // >> 0
+ * // >> 1
+ * ```
+ * @param {Function} fn 
+ * @returns {Render}
+ */
+function render(fn) {
+    return new Render(fn);
+}
+
+return { state, computed, batch, render };
 
 })();

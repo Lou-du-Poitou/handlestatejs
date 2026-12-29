@@ -6,7 +6,7 @@ Lightweight dynamic rendering library with state changes
 
 Import the library utilities using `ESM` syntax
 ```js
-import { state, computed, batch } from "./handlestate.mjs";
+import { state, computed, batch, render } from "./handlestate.mjs";
 ```
 
 ## Usage
@@ -16,6 +16,7 @@ You can use the library's primitives to add reactivity to your applications
 ### state
 
 Create a state manager
+
 ```js
 const count = state(0);
 count.connect(() => {
@@ -55,17 +56,9 @@ Group multiple state updates into a single render pass
 const a = state(0);
 const b = state(0);
 
-const render = () => {
+render(() => {
     // Runs after every update
     console.log(a.get(), b.get());
-};
-
-render(); // First render
-a.connect(render, {
-    firstRender: false
-});
-b.connect(render, {
-    firstRender: false
 });
 
 batch(() => {
@@ -78,6 +71,34 @@ batch(() => {
 // >> 1 1
 ```
 
+### render
+
+Create a render manager
+
+```js
+const count = state(0);
+
+render(() => {
+    // Runs after every update
+    console.log(count.get());
+});
+
+count.set(v => ++v);
+// Output:
+// >> 0
+// >> 1
+```
+
+## Warnings
+
++ Avoid creating update cycles between renders: if render A sets a state that is read by render B, and render B sets a state that is read by render A, an error will be triggered to prevent the flush from continuing indefinitely.
+
++ After an infinite render loop error, the renders involved remain connected.
+
++ A computed must be pure: never call a setter inside a computation.
+
++ If errors occur during the flush, only the last one will be reported.
+
 ## Documentation
 
-*View JSDoc in `handlestate.mjs` file for more informations*
+*View JSDoc in `handlestate.mjs` file for more information*
