@@ -1,6 +1,6 @@
 {
   "name": "handlestate",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Lightweight dynamic rendering library with state changes",
   "homepage": "https://github.com/Lou-du-Poitou/handlestatejs#readme",
   "bugs": {

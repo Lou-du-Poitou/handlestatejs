@@ -6,7 +6,7 @@ Lightweight dynamic rendering library with state changes
 
 Import the library utilities using `ESM` syntax
 ```js
-import { state, computed, batch, render } from "./handlestate.mjs";
+import { state, computed, batch, render, untrack } from "./handlestate.mjs";
 ```
 
 ## Usage
@@ -87,6 +87,30 @@ count.set(v => ++v);
 // Output:
 // >> 0
 // >> 1
+```
+
+### untrack
+
+Do not track states within the active scope
+
+```js
+const a = state(0);
+const b = state(0);
+
+render(() => {
+     // Runs after every update
+     console.log(
+         a.get(),
+         untrack(() => b.get())
+     );
+});
+
+a.set(v => ++v);
+b.set(v => ++v); // Untracked
+
+// Output:
+// >> 0 0
+// >> 1 0
 ```
 
 ## Warnings

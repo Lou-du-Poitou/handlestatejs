@@ -5,13 +5,19 @@
  * @license MIT
  * @copyright V / Lou du Poitou 2026
  * @link https://github.com/Lou-du-Poitou/handlestatejs GitHub
- * @version 3.0.0
+ * @version 3.1.0
  * 
  * http://loudupoitou.dns-dynamic.net
  * Made by V / Lou du Poitou
  */
 
-export const { state, computed, batch, render } = (function () {
+export const {
+    state,
+    computed,
+    batch,
+    render,
+    untrack
+} = (function () {
 
 const MAX_FLUSH_RENDERS = 350; // Safety limit
 
@@ -50,7 +56,7 @@ function flush() {
             for (const render of queue) {
                 if (++executed > MAX_FLUSH_RENDERS) {
                     __pendingRenders.clear();
-                    throw new Error("Infinite render loop detected");
+                    throw new Error("infinite render loop detected");
                 }
 
                 try {
@@ -492,6 +498,54 @@ function render(fn) {
     return new Render(fn);
 }
 
-return { state, computed, batch, render };
+/**
+ * Do not track states within the 
+ * active scope
+ * ```js
+ * const a = state(0);
+ * const b = state(0);
+ * 
+ * render(() => {
+ *      // Runs after every update
+ *      console.log(
+ *          a.get(),
+ *          untrack(() => b.get())
+ *      );
+ * });
+ * 
+ * a.set(v => ++v);
+ * b.set(v => ++v); // Untracked
+ * 
+ * // Output:
+ * // >> 0 0
+ * // >> 1 0
+ * ```
+ * @param {Function} fn SYNCHRONOUS
+ * @returns {any}
+ */
+function untrack(fn) {
+    if (
+        !(fn instanceof Function) ||
+        fn.constructor.name === 'AsyncFunction'
+    ) {
+        throw new TypeError("fn must be a synchronous function");
+    }
+
+    const previousScope = __activeScope;
+    __activeScope = null;
+    try {
+        return fn();
+    } finally {
+        __activeScope = previousScope;
+    }
+}
+
+return {
+    state,
+    computed,
+    batch,
+    render,
+    untrack
+};
 
 })();
